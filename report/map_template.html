@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Каспий: карта расчёта</title>
+<style>__LEAFLET_CSS__</style>
+<style>
+/* VOICE: рабочая карта, спокойная, без декора
+   IDEA: морская карта с наложенными слоями, как в ГИС
+   PICTURE: сама карта на весь экран
+   COLOUR and TYPE: стиль MWS — графит, белые панели, красный #ff0032 для риска
+   LAYOUT: зум слева сверху, переключатели слоёв слева снизу, легенда справа снизу */
+:root{color-scheme:light dark;--panel:light-dark(#ffffff,#1d2023);--ink:light-dark(#1d2023,#f2f3f7);--muted:light-dark(#626c77,#a7adb5);--line:light-dark(#e2e5eb,#3a3f45);
+--red:#ff0032;--amber:#f95721;--ok:#26cd58;--dry:#6b4a2e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{font:14px/1.45 "Inter","Segoe UI",system-ui,sans-serif;color:var(--ink);background:#aad3df;overflow:hidden}
+#map{position:absolute;inset:0}
+.panel{position:absolute;z-index:1000;background:var(--panel);color:var(--ink);border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.18);padding:12px 14px}
+.panel h2{font-size:13px;margin:0 0 8px;font-weight:600}
+.title{top:12px;left:60px;right:12px;max-width:560px;padding:10px 14px}
+.title h1{font-size:17px;margin:0;line-height:1.25}
+.title p{margin:4px 0 0;color:var(--muted);font-size:12.5px}
+.layers{left:12px;bottom:28px;width:250px}
+.row{display:flex;align-items:center;gap:10px;min-height:40px;cursor:pointer}
+.row input[type=checkbox]{width:22px;height:22px;accent-color:var(--red);margin:0;flex:none}
+.sub{margin:2px 0 6px 32px}
+select{width:100%;font:inherit;font-size:14px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);min-height:36px}
+select:disabled{opacity:.45}
+label.sel{display:block;color:var(--muted);font-size:12px;margin:6px 0 2px}
+.legend{right:12px;bottom:28px;width:230px;font-size:12.5px}
+.lg{display:flex;align-items:center;gap:8px;margin:3px 0}
+.dot{width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35);flex:none}
+.note{color:var(--muted);font-size:11.5px;margin-top:8px}
+.badge{position:absolute;z-index:999;right:12px;top:12px;background:rgba(29,32,35,.78);color:#fff;font-size:12px;padding:3px 8px;border-radius:6px;display:none}
+.leaflet-tooltip.lbl{background:var(--panel);color:var(--ink);border:0;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.3);font:600 12px/1.25 "Inter",system-ui,sans-serif;padding:3px 7px}
+.leaflet-tooltip.lbl b{font-weight:700}
+.leaflet-popup-content{font:13px/1.45 "Inter",system-ui,sans-serif;margin:12px 14px;min-width:240px}
+.leaflet-popup-content h3{margin:0 0 4px;font-size:14px}
+.leaflet-popup-content table{border-collapse:collapse;width:100%;margin-top:6px}
+.leaflet-popup-content td{padding:2px 0;border-bottom:1px solid #eef0f3}
+.leaflet-popup-content td.r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.leaflet-popup-content .m{color:#626c77;font-size:11.5px}
+@media(max-width:600px){.title{left:56px}.title p{display:none}.legend{display:none}.badge{top:auto;bottom:4px;right:auto;left:12px;font-size:11px}.layers{width:auto;right:12px;bottom:24px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="map" role="application" aria-label="Карта Северного Каспия с месторождениями"></div>
+<div class="panel title"><h1>Северный Каспий: глубина у месторождений ЛУКОЙЛа</h1><p id="sub">—</p></div>
+<div class="badge" id="s2badge">Sentinel-2</div>
+
+<div class="panel layers">
+  <h2>Слои</h2>
+  <label class="row"><input type="checkbox" id="cb-s2" checked> Снимок Sentinel-2</label>
+  <div class="sub"><label class="sel" for="s2year">Год мозаики</label><select id="s2year"></select></div>
+  <label class="row"><input type="checkbox" id="cb-calc" checked> Наш расчёт</label>
+  <div class="sub">
+    <label class="sel" for="when">Момент</label><select id="when"></select>
+    <label class="sel" for="scen">Сценарий (для 2036–2056 гг.)</label><select id="scen"></select>
+  </div>
+</div>
+
+<div class="panel legend">
+  <h2>Глубина у месторождения</h2>
+  <div class="lg"><span class="dot" style="background:var(--red)"></span>меньше рабочих 5 м</div>
+  <div class="lg"><span class="dot" style="background:var(--amber)"></span>меньше 5 м при сильном сгоне</div>
+  <div class="lg"><span class="dot" style="background:var(--ok)"></span>5 м и больше</div>
+  <div class="lg"><span class="dot" style="background:var(--dry)"></span>дно обнажается</div>
+  <div class="note" id="lgnote">—</div>
+</div>
+
+<script>__LEAFLET_JS__</script>
+<script>
+{
+const D = __DATA__;
+const NEED = D.need, SD = D.setdown_max;
+const f1 = v => v == null ? '—' : v.toLocaleString('ru-RU', {minimumFractionDigits: 1, maximumFractionDigits: 1});
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+const map = L.map('map', {zoomControl: true, minZoom: 4, maxZoom: 14, attributionControl: true}).setView([44.95, 49.3], 8);
+map.attributionControl.setPrefix(false);
+
+// 1) подложка OpenStreetMap
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+}).addTo(map);
+
+// 2) Sentinel-2 cloudless (EOX)
+const YEARS = [2024, 2023, 2022, 2021, 2020, 2019, 2018];
+const ysel = document.getElementById('s2year');
+ysel.innerHTML = YEARS.map(y => `<option value="${y}">${y}</option>`).join('');
+let s2 = null;
+const s2layer = y => L.tileLayer(`https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-${y}_3857/default/g/{z}/{y}/{x}.jpg`, {
+  maxNativeZoom: 14, maxZoom: 19, opacity: 1,
+  attribution: `<a href="https://s2maps.eu">Sentinel-2 cloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data ${y})`
+});
+const badge = document.getElementById('s2badge');
+function setS2() {
+  if (s2) { map.removeLayer(s2); s2 = null; }
+  const on = document.getElementById('cb-s2').checked;
+  ysel.disabled = !on; badge.style.display = on ? 'block' : 'none';
+  if (on) { s2 = s2layer(ysel.value).addTo(map); badge.textContent = `Sentinel-2, мозаика ${ysel.value} г.`; }
+}
+
+// 3) наш расчёт
+const WHEN = [
+  {id: 'now', label: `Сейчас (${D.month_now_label})`},
+  {id: '2028', label: 'Октябрь 2028 г. (прогноз)'},
+  {id: '2036', label: '2036 г.'}, {id: '2046', label: '2046 г.'}, {id: '2056', label: '2056 г.'}];
+const SCEN = [{id: 'p50', label: 'Наша модель, медиана'}, ...D.scen.map(s => ({id: s.id, label: s.label}))];
+const wsel = document.getElementById('when'), ssel = document.getElementById('scen');
+wsel.innerHTML = WHEN.map(w => `<option value="${w.id}">${esc(w.label)}</option>`).join('');
+ssel.innerHTML = SCEN.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('');
+
+function depthOf(o, w, s) {
+  if (w === 'now') return {d: o.depth_now_m, sd: o.depth_now_m - SD};
+  if (w === '2028') return {d: o.depth_oct2028_m, sd: o.depth_oct2028_m - SD, p10: o.depth_oct2028_p10_m};
+  const d = o[`depth_${s}_${w}`];
+  return {d, p10: s === 'p50' ? o[`depth_p10_${w}`] : null, p: s === 'p50' ? o[`p_below_need_${w}`] : null};
+}
+function colour(x) {
+  if (x.d <= 0) return 'var(--dry)';
+  if (x.d < NEED) return 'var(--red)';
+  if (x.sd != null && x.sd < NEED) return 'var(--amber)';
+  return 'var(--ok)';
+}
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v.slice(4, -1)).trim() || v;
+const yr = (o, k) => { const v = o[`year_need_${k}`]; return v == null ? '—' : (v <= D.lt_start ? 'уже' : String(v)); };
+
+function popup(o) {
+  const rows = [
+    ['Опубликованная глубина', `${esc(o.depth_published_m)} м`],
+    [`Сейчас (${esc(D.month_now_label)})`, `${f1(o.depth_now_m)} м`],
+    ['Сейчас при сильном сгоне', `${f1(o.depth_now_m - SD)} м`],
+    ['Октябрь 2028 г. (10% — хуже)', `${f1(o.depth_oct2028_m)} (${f1(o.depth_oct2028_p10_m)}) м`],
+    ['2056 г., наша модель (10%)', `${o.depth_p50_2056 <= 0 ? 'суша' : f1(o.depth_p50_2056) + ' м'} (${o.depth_p10_2056 <= 0 ? 'суша' : f1(o.depth_p10_2056)})`],
+    ['Вероятность < 5 м к 2036 / 2056 г.', `${Math.round(o.p_below_need_2036 * 100)}% / ${Math.round(o.p_below_need_2056 * 100)}%`],
+    ['< 5 м с года: наша · ИО РАН · SSP5-8.5', `${yr(o, 'stoch')} · ${yr(o, 'iors')} · ${yr(o, 'ssp585')}`]];
+  return `<h3>${esc(o.object)}</h3><div class="m">${esc(o.status)}</div>
+    <table>${rows.map(r => `<tr><td>${r[0]}</td><td class="r">${r[1]}</td></tr>`).join('')}</table>
+    <div class="m" style="margin-top:6px">Координаты приблизительные: ${esc(o.coord_src)}. Глубина = опубликованная + (уровень − (−28,0 м БС)).</div>`;
+}
+
+const calc = L.layerGroup();
+function drawCalc() {
+  calc.clearLayers();
+  const w = wsel.value, s = ssel.value;
+  ssel.disabled = !document.getElementById('cb-calc').checked || w === 'now' || w === '2028';
+  for (const o of D.objects) {
+    const x = depthOf(o, w, s), c = css(colour(x));
+    const m = L.circleMarker([o.lat, o.lon], {radius: 11, color: '#fff', weight: 2.5, fillColor: c, fillOpacity: 1}).bindPopup(popup(o), {autoPanPaddingTopLeft: [20, 120], maxWidth: 320});
+    const txt = x.d <= 0 ? 'суша' : `${f1(x.d)} м`;
+    m.bindTooltip(`${esc(o.short)}: <b>${txt}</b>`, {permanent: true, direction: o.dir || 'right', offset: o.dir === 'left' ? [-12, 0] : [12, 0], className: 'lbl'});
+    calc.addLayer(m);
+  }
+  const wl = WHEN.find(x => x.id === w).label, sl = (w === 'now' || w === '2028') ? 'прогноз уровня на 24 месяца' : SCEN.find(x => x.id === s).label;
+  document.getElementById('sub').textContent = `${wl} · ${sl}. Рабочая глубина ${f1(NEED)} м (осадка 4,5 м + 0,5 м под килем). Нажмите на точку — подробности.`;
+  document.getElementById('lgnote').textContent = (w === 'now' || w === '2028')
+    ? `Сильный сгон — понижение уровня ветром на ${f1(SD)} м.`
+    : 'Среднегодовой уровень; осенью он ещё примерно на 0,15 м ниже.';
+}
+function setCalc() {
+  const on = document.getElementById('cb-calc').checked;
+  wsel.disabled = !on;
+  if (on) { drawCalc(); calc.addTo(map); } else { map.removeLayer(calc); ssel.disabled = true; }
+}
+
+document.getElementById('cb-s2').addEventListener('change', setS2);
+ysel.addEventListener('change', setS2);
+document.getElementById('cb-calc').addEventListener('change', setCalc);
+wsel.addEventListener('change', drawCalc);
+ssel.addEventListener('change', drawCalc);
+setS2(); setCalc();
+const narrow = innerWidth < 600;
+map.fitBounds(D.objects.map(o => [o.lat, o.lon]), narrow ? {paddingTopLeft: [20, 90], paddingBottomRight: [90, 380]} : {paddingTopLeft: [280, 110], paddingBottomRight: [260, 60]});
+}
+</script>
+</body>
+</html>
